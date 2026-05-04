@@ -1,0 +1,5 @@
+{
+  "_comment": "Map ISIN -> Yahoo Finance ticker. Put this file at data/ticker_overrides.json in your project. Overrides win over every automatic rule.",
+  "_example_Purple_Finance": "If the automatic resolver picks the wrong ticker for Purple Finance, uncomment the line below and fill in the real ISIN from your stocks table:",
+  "_example_line": "INE0QN001015: PURPLEFIN.BO"
+}

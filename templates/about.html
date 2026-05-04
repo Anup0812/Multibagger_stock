@@ -1,0 +1,468 @@
+{% extends "base.html" %}
+{% block title %}Playbook{% endblock %}
+
+{% block content %}
+<section class="hero">
+    <h1>Playbook <span class="subtitle">How to use this terminal</span></h1>
+</section>
+
+<!-- ─── What this tool is for ─── -->
+<section class="about-block">
+    <h2>What this tool actually does</h2>
+    <p>
+        This is a <strong>shortlisting terminal</strong>, not a recommendation engine. It scans the Indian
+        equity universe every month and surfaces stocks that match one of four multibagger patterns —
+        promoter accumulation, institutional accumulation, loss-to-profit turnaround, and flat-to-breakout
+        earnings. Its job is to replace the 4 hours you'd spend filtering Screener and reading SEBI
+        filings; it is <em>not</em> to tell you what to buy.
+    </p>
+    <p>
+        Every shortlisted stock still needs you to read the annual report, check management quality,
+        and decide whether the valuation makes sense.
+    </p>
+</section>
+
+<!-- ─── The 4 scenarios ─── -->
+<section class="about-block">
+    <h2>The four scenarios</h2>
+
+    <h3 class="sub">1. Promoter Accumulation</h3>
+    <p>
+        Stocks where promoters filed SAST or Insider disclosures showing actual acquisitions with
+        SEBI. Only filings where the buyer's category is <code>Promoter</code>, <code>Promoter Group</code>,
+        <code>Promoter &amp; Director</code>, or <code>Promoters</code> count. Shareholding deltas from
+        Trendlyne alone are <em>not</em> enough — we only show stocks where there's a real filing.
+    </p>
+    <p class="about-dim">
+        Score formula: <code>30 + (buys × 10) + (total_acquired_% × 8)</code>, penalised by disposals.
+        Disqualified if sell % ≥ 50% of buy %.
+    </p>
+
+    <h3 class="sub">2. Superstar Accumulation</h3>
+    <p>
+        Stocks where foreign or domestic institutional investors are accumulating, per the Superstars
+        quarterly shareholding file. Includes FIIs (FPIs, foreign funds) and DIIs (mutual funds,
+        insurance, PMS). Uses the quarter-on-quarter change in holding.
+    </p>
+    <p class="about-dim">
+        Score formula: <code>30 + (buys × 8) + (total_delta_pp × 25)</code>, penalised by disposals.
+        Disqualified if sell delta ≥ 70% of buy delta.
+    </p>
+
+    <h3 class="sub">3. Loss → Profit Turnaround</h3>
+    <p>
+        Companies with fresh quarterly results where the latest quarter turned profitable after a long
+        losing stretch. Only screens stocks in <code>data/qtr_result/</code> — older results are already
+        priced in. A stock becomes a candidate only if its <strong>annual net profit is negative</strong>
+        (i.e. genuinely loss-making at annual level) — treasury-heavy holding companies that run
+        operations at a loss but post positive net profits from investment income are correctly excluded.
+        The real score then requires the per-stock fundamental file to verify <strong>8 strict rules</strong>:
+    </p>
+    <ol class="about-rules">
+        <li>PAT latest quarter &gt; 0</li>
+        <li>Net Profit preceding quarter &lt; 0</li>
+        <li>Net Profit 2 quarters back &lt; 0</li>
+        <li>Net Profit 3 quarters back &lt; 0</li>
+        <li>Net Profit YoY quarter &lt; 0</li>
+        <li>Profit After Tax last year &lt; 0</li>
+        <li>Profit After Tax preceding year &lt; 0</li>
+        <li>Sales latest quarter &gt; 0</li>
+    </ol>
+
+    <h3 class="sub">4. Flat → Doubling Breakout</h3>
+    <p>
+        Companies with fresh quarterly results showing sharp growth. Only screens stocks in
+        <code>data/qtr_result/</code>. Real score requires the per-stock fundamental file to verify
+        <strong>9 strict rules</strong>:
+    </p>
+    <ol class="about-rules">
+        <li>PAT latest quarter &gt; 0</li>
+        <li>YoY quarterly profit growth &gt; 100%</li>
+        <li>PAT latest &gt; Net Profit preceding quarter</li>
+        <li>PAT latest &gt; Net Profit 2 quarters back</li>
+        <li>PAT latest &gt; Net Profit 3 quarters back</li>
+        <li>PAT latest &gt; Net Profit YoY quarter</li>
+        <li>PAT latest &gt; Profit After Tax last year</li>
+        <li>PAT latest &gt; Average Earnings 5 Year</li>
+        <li>OPM latest quarter &gt; OPM YoY quarter</li>
+    </ol>
+
+    <div class="about-callout">
+        <strong>How scores map to confidence:</strong>
+        <ul>
+            <li><code>confirmed</code> (95/100) — all rules pass</li>
+            <li><code>partial</code> (70/100) — miss 1 rule</li>
+            <li><code>pattern_weak</code> (15–40/100) — miss 2 or more. The pattern doesn't really hold; be skeptical.</li>
+            <li><code>unconfirmed</code> (35/100) — fundamental file not uploaded yet. Real score pending.</li>
+        </ul>
+    </div>
+</section>
+
+<!-- ─── HOW SCORING WORKS ─── -->
+<section class="about-block">
+    <h2>How scoring works</h2>
+    <p>
+        Every signal carries a <strong>score from 0 to 100</strong> and a <strong>confidence label</strong>.
+        The score is a deterministic formula — same inputs, same number — never a magic black box.
+        Higher numbers always mean more conviction. Below is the exact arithmetic for each scenario,
+        and how buys, sells, and non-trade entries (transfers, pledges, revokes) are handled.
+    </p>
+
+    <h3 class="sub">The action classifier (used by Promoter and Superstar)</h3>
+    <p>
+        Every row in a deal file has an <code>Action</code> field. Before scoring, the tool sorts
+        each row into one of three buckets:
+    </p>
+    <table class="schedule-table action-table">
+        <thead>
+            <tr>
+                <th>Bucket</th>
+                <th>Action values</th>
+                <th>Effect on score</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr class="row-buy">
+                <td><strong>BUY</strong></td>
+                <td>
+                    <code>Acquisition</code>, <code>Purchase</code>, <code>Bought</code>, <code>Buy</code>,
+                    <code>Allotment</code>, <code>Market Purchase</code>, <code>Off Market Purchase</code>
+                </td>
+                <td>Counts as accumulation. Drives the score up. <strong>This is the priority signal.</strong></td>
+            </tr>
+            <tr class="row-sell">
+                <td><strong>SELL</strong></td>
+                <td>
+                    <code>Disposal</code>, <code>Sell</code>, <code>Sold</code>, <code>Market Sale</code>,
+                    <code>Off Market Sale</code>, <code>Pledge Invocation</code>, <code>Invocation</code>, <code>Invoke</code>
+                </td>
+                <td>Penalises the score. If sells dominate (≥30% of buy volume for promoter,
+                    ≥50% for Superstar), the stock is <strong>disqualified entirely</strong> — score 0.
+                    A pledge invocation is a forced sale by the lender, so it counts as SELL.</td>
+            </tr>
+            <tr class="row-ignore">
+                <td><strong>IGNORE</strong></td>
+                <td>
+                    <code>Transfer</code>, <code>Inter-se Transfer</code>, <code>Gift</code>,
+                    <code>Pledge</code> (creation), <code>Revoke</code> (release), <code>Above</code>,
+                    <code>below</code>, <code>-</code>, blank, anything unrecognised
+                </td>
+                <td>Does not affect the score in either direction. A transfer between family members,
+                    creating or releasing a pledge — none of these change real ownership. They are
+                    counted and reported on the stock page so you can see they were filtered, but
+                    they earn no points and incur no penalty.</td>
+            </tr>
+        </tbody>
+    </table>
+    <p class="about-dim">
+        Unknown action values default to <code>IGNORE</code> rather than being guessed at — better
+        to under-credit a buy than to accidentally treat something ambiguous as accumulation.
+    </p>
+
+    <h3 class="sub">1. Promoter Accumulation — the formula</h3>
+    <p>For a stock that survives the SELL-disqualification check:</p>
+    <pre class="formula">score = 30
+      + (buy_count × 12)            ← number of separate filings (repeated conviction)
+      + (cumulative_acquired_% × 8) ← total % of company acquired
+      + 8                            if Trendlyne shareholding +1pp QoQ (supporting context)
+      − (sell_count × 15)            for any sells that didn't disqualify
+      − (sold_% × 8)
+      − 20                           if shareholding actually DROPPED ≥1pp QoQ (suspicious)
+
+then clamped to [0, 100]</pre>
+    <p class="about-dim">
+        <strong>Why the design.</strong> Buy <em>count</em> is weighted heavier than buy <em>volume</em>
+        because 5 separate acquisitions over time signal stronger conviction than 1 large block —
+        promoters who keep coming back to buy at multiple price points are the cleanest signal.
+        Cumulative % matters too, but as a multiplier on the count, not as a substitute.
+    </p>
+
+    <h3 class="sub">2. Superstar Accumulation — the formula</h3>
+    <pre class="formula">score = 30
+      + (buy_count × 10)            ← number of institutions accumulating
+      + (total_holding_delta_pp × 25) ← cumulative change in % holding
+      − (sell_count × 14)            for sells under the disqualification threshold
+      − (sell_delta_pp × 25)
+
+then clamped to [0, 100]</pre>
+    <p class="about-dim">
+        Disqualification is looser for institutions (sell delta ≥50% of buy delta) because mutual
+        funds rebalance positions routinely — a small reduction by one fund alongside large adds
+        by three others is still net-positive accumulation.
+    </p>
+
+    <h3 class="sub">3. Loss → Profit Turnaround — strict-rule scoring</h3>
+    <p>
+        Scoring is rule-based, not formula-based. The 8 strict rules (see "The four scenarios"
+        section above) are evaluated against the uploaded fundamental file. Score depends on how
+        many rules pass:
+    </p>
+    <table class="schedule-table">
+        <thead>
+            <tr>
+                <th>Rules passed</th>
+                <th>Score</th>
+                <th>Confidence label</th>
+                <th>Meaning</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr><td>8 / 8</td><td>95</td><td><code>confirmed</code></td><td>Genuine multi-year turnaround. High conviction.</td></tr>
+            <tr><td>7 / 8</td><td>70</td><td><code>partial</code></td><td>Mostly fits but one rule missed. Inspect which rule failed.</td></tr>
+            <tr><td>5–6 / 8</td><td>40</td><td><code>pattern_weak</code></td><td>Pattern doesn't really hold. Be skeptical.</td></tr>
+            <tr><td>0–4 / 8</td><td>15</td><td><code>pattern_weak</code></td><td>This isn't a turnaround at all.</td></tr>
+            <tr><td>(no fundamental file)</td><td>35</td><td><code>unconfirmed</code></td><td>Heuristic candidate — upload Screener xlsx to compute real score.</td></tr>
+        </tbody>
+    </table>
+
+    <h3 class="sub">4. Flat → Doubling Breakout — strict-rule scoring</h3>
+    <p>Same shape as Turnaround, but 9 rules instead of 8:</p>
+    <table class="schedule-table">
+        <thead>
+            <tr><th>Rules passed</th><th>Score</th><th>Confidence label</th></tr>
+        </thead>
+        <tbody>
+            <tr><td>9 / 9</td><td>95</td><td><code>confirmed</code></td></tr>
+            <tr><td>8 / 9</td><td>70</td><td><code>partial</code></td></tr>
+            <tr><td>6–7 / 9</td><td>40</td><td><code>pattern_weak</code></td></tr>
+            <tr><td>0–5 / 9</td><td>15</td><td><code>pattern_weak</code></td></tr>
+            <tr><td>(no fundamental file)</td><td>35</td><td><code>unconfirmed</code></td></tr>
+        </tbody>
+    </table>
+
+    <h3 class="sub">Risk score (independent, 0–100)</h3>
+    <p>
+        Every signal also carries a <em>risk score</em> from 0 to 100, computed independently of the
+        opportunity score. It rewards governance red flags additively:
+    </p>
+    <pre class="formula">risk_score starts at 0, then adds:
+
+  Pledge ≥ 50%               → +40        Piotroski ≤ 3              → +20
+  Pledge 25-50%              → +25        Piotroski 4                → +8
+  Pledge 10-25%              → +10        CFO/Net Profit < 0.3       → +15
+  Pledge rising +5pp QoQ     → +15        Top exec pay > 15% of NP   → +15
+  Today vol > 4× monthly avg → +5         Top exec pay > 7% of NP    → +7
+  Micro-cap up >300% in 1yr  → +15        (capped at 100)</pre>
+    <p>
+        On the dashboard, risk gets a colour-coded badge: <strong>Low</strong> (&lt;20),
+        <strong>Med</strong> (20–50), <strong>High</strong> (≥50). A high opportunity score
+        with high risk is <em>not</em> a buy signal — it's a "look closer" signal.
+    </p>
+
+    <h3 class="sub">Quality checklist (stock detail page only)</h3>
+    <p>
+        When a fundamental file is uploaded, the stock detail page shows an 11-point
+        <strong>quality checklist</strong> — a second lens on the stock separate from the
+        signal scoring. It never changes the main signal score. Each check returns
+        <code>pass</code> / <code>warn</code> / <code>fail</code> / <code>no_data</code>,
+        and results aggregate into a 0–100 quality score labeled
+        <em>Quality concerns</em>, <em>Mixed quality</em>, <em>Good quality</em>, or
+        <em>High quality</em>.
+    </p>
+    <p>The 11 checks, grouped into three sections:</p>
+    <ul>
+        <li><strong>Financial health:</strong> Debt/Equity, Interest Coverage, Cash vs Borrowings, EV/Sales</li>
+        <li><strong>Earnings quality:</strong> Other Income / Sales (fraud detector), Operating Cash Flow latest year + historical, CFO / Net Profit, Debtor Days, Receivables growth vs Sales growth (channel-stuffing detector)</li>
+        <li><strong>Historical quality:</strong> Effective Tax Rate, Dividend History</li>
+    </ul>
+    <p class="about-dim">
+        Why these 11 specifically: each one catches a distinct failure mode that the main
+        signal scoring can't see. A stock can hit 95 on Turnaround strict rules and still fail
+        5 of 11 quality checks (fake receivables, negative CFO while reporting profit, etc.) —
+        the quality section tells you that upfront.
+    </p>
+
+    <h3 class="sub">Fraud detection (stock detail page only)</h3>
+    <p>
+        The stock detail page also runs a separate <strong>fraud detection checklist</strong>
+        inspired by SOIC's "Fraud until proven innocent" framework. 10 forensic checks across
+        three buckets — income statement, balance sheet, and cash flow — each returning
+        <code>clean</code>, <code>amber</code>, <code>red</code>, or <code>n/a</code>. Results
+        aggregate into a 0–100 fraud score where <strong>100 means all clear</strong> and 0
+        means every check raised a flag.
+    </p>
+    <p>The 10 automated checks:</p>
+    <ul>
+        <li><strong>Income statement:</strong> cumulative CFO/PAT over 10 years, depreciation rate volatility (catches asset-life manipulation), cash yield (catches fictitious cash à la Satyam), miscellaneous expenses spike, employee cost jump (salary siphoning), dividend payout in lean years</li>
+        <li><strong>Balance sheet:</strong> CWIP that never converts to Net Block (fictitious asset flag), equity share dilution</li>
+        <li><strong>Cash flow / capital:</strong> free cash flow generation consistency, growth vs self-sustainable growth rate (external-capital dependence)</li>
+    </ul>
+    <p>
+        Plus a list of <strong>manual checks</strong> the tool cannot automate — contingent
+        liabilities, CARO report review, segmental revenue, related-party transactions,
+        management track record, Google/Moneylife/SEBI searches, Glassdoor, industry checks.
+        The Playbook is explicit: <em>a high fraud score does not mean "this stock is a fraud"</em>.
+        It means "investigate these items before buying".
+    </p>
+
+    <h3 class="sub">Two principles to remember</h3>
+    <div class="about-callout">
+        <strong>1. Buys drive the score, sells punish it, transfers don't matter.</strong><br>
+        Repeated promoter acquisitions are the cleanest possible signal in Indian equities.
+        Sells get the heaviest weight against them; non-trade entries (pledges, revokes,
+        family transfers) are explicitly filtered out and never quietly counted.<br><br>
+        <strong>2. The score is conviction, not probability.</strong><br>
+        A score of 95 doesn't mean "95% chance this is a multibagger". It means "this stock
+        ticks every box the tool can measure". The remaining 100 boxes — management quality,
+        competitive moat, valuation, macro — are still your job to check.
+    </div>
+</section>
+
+<!-- ─── REFRESH SCHEDULE (new) ─── -->
+<section class="about-block">
+    <h2>Data refresh schedule</h2>
+    <p>
+        The tool is only as good as the data you feed it. Here's the cadence that works
+        in practice for an Indian-equity monthly workflow — tuned to how often each source
+        actually changes and how quickly stale data starts to bite:
+    </p>
+
+    <table class="schedule-table">
+        <thead>
+            <tr>
+                <th>File type</th>
+                <th>Folder</th>
+                <th>Refresh</th>
+                <th>Best time</th>
+                <th>Why</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Block / SAST / Insider deal files</strong><br><span class="about-dim">DailyDeals-Trendlyne.xlsx</span></td>
+                <td><code>data/block_deal/</code></td>
+                <td><span class="badge-cadence daily">Daily</span></td>
+                <td>After 7:00 PM IST<br>(Mon–Fri)</td>
+                <td>SEBI filings are published same-day. A promoter acquisition seen Day 1 often moves the stock Day 2. Miss a day and you miss the alpha.</td>
+            </tr>
+            <tr>
+                <td><strong>Superstars shareholding</strong><br><span class="about-dim">Superstars-Trendlyne.xlsx</span></td>
+                <td><code>data/block_deal/</code></td>
+                <td><span class="badge-cadence weekly">Weekly</span></td>
+                <td>Saturday morning</td>
+                <td>Quarterly shareholding pattern doesn't change day-to-day, but bulk/block deals by big-ticket names do show up mid-week. Weekly is enough.</td>
+            </tr>
+            <tr>
+                <td><strong>Quarterly results</strong><br><span class="about-dim">Stock_results_dashboard...xlsx</span></td>
+                <td><code>data/qtr_result/</code></td>
+                <td><span class="badge-cadence earnings">Earnings season</span></td>
+                <td>Daily during<br>Jan / Apr / Jul / Oct;<br>weekly otherwise</td>
+                <td>60% of Indian corporates report in a 6-week window each quarter. During those weeks, refresh daily — every fresh result is a potential turnaround or breakout. Off-season, weekly or biweekly is fine.</td>
+            </tr>
+            <tr>
+                <td><strong>Universe / Trendlyne stock data</strong><br><span class="about-dim">financial / forecast / shareholding / technical</span></td>
+                <td><code>data/stock_data/YYYY_MM/</code></td>
+                <td><span class="badge-cadence monthly">Monthly</span></td>
+                <td>First weekend of<br>the month</td>
+                <td>Valuation, shareholding %, technical indicators update meaningfully only at month-end. Creating a new <code>YYYY_MM/</code> folder each month gives you a clean historical trail — you can diff Promoter% April vs May.</td>
+            </tr>
+            <tr>
+                <td><strong>CEO / Director salary</strong><br><span class="about-dim">CEO_salary.csv, Directors_salary.csv</span></td>
+                <td><code>data/stock_data/YYYY_MM/</code></td>
+                <td><span class="badge-cadence annual">Annual</span></td>
+                <td>August<br>(post AR filings)</td>
+                <td>Sourced from annual reports. Most companies file AR between June and August. Once a year is enough — pay doesn't change materially mid-year.</td>
+            </tr>
+            <tr>
+                <td><strong>Fundamental xlsx</strong><br><span class="about-dim">Screener.in downloads</span></td>
+                <td><code>data/fundamental/</code></td>
+                <td><span class="badge-cadence on-demand">On demand</span></td>
+                <td>When a stock<br>shows up as a candidate</td>
+                <td>Only needed for stocks on your shortlist. Download from Screener, drop it in, click ↻ Files — strict rules run automatically and you get confirmed / pattern_weak verdict.</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3 class="sub">Recommended monthly workflow</h3>
+    <ol class="about-workflow">
+        <li><strong>Every evening (Mon–Fri), 8 PM:</strong> download latest DailyDeals, drop in <code>data/block_deal/</code>, click <strong>↻ Files</strong>. Takes 30 seconds. Catches promoter filings same-day.</li>
+        <li><strong>Every Saturday morning:</strong> refresh Superstars file, click <strong>↻ Files</strong>, then <strong>↻ Market</strong> to update Yahoo price action for all signal stocks.</li>
+        <li><strong>During earnings season (mid-Apr, mid-Jul, mid-Oct, mid-Jan):</strong> download fresh qtr_result file daily after 6 PM. New turnaround/breakout candidates appear same day.</li>
+        <li><strong>First Saturday of the month:</strong> create new <code>data/stock_data/YYYY_MM/</code> folder with fresh Trendlyne exports. This is your monthly universe snapshot.</li>
+        <li><strong>When a stock looks interesting:</strong> download Screener.in xlsx → drop in <code>data/fundamental/</code> → click <strong>↻ Files</strong>. Turnaround/breakout score updates from <code>unconfirmed</code> to <code>confirmed</code> / <code>partial</code> / <code>pattern_weak</code>.</li>
+        <li><strong>Before every buy decision:</strong> read the annual report, read the last 4 concalls, check management governance. This tool has done 60% of the work; the last 40% is yours.</li>
+    </ol>
+
+    <div class="about-callout warn">
+        <strong>What happens if you don't refresh:</strong> the ↻ Files button uses file hashes, so dropping
+        the same file twice is a no-op. But if you skip a week of DailyDeals files entirely, those filings
+        are gone — Trendlyne doesn't keep deep history. Set a recurring reminder.
+    </div>
+</section>
+
+<!-- ─── Manual investment checks ─── -->
+<section class="about-block">
+    <h2>Manual checks the tool cannot do</h2>
+    <p>
+        A high score means "this stock has the <em>shape</em> of a multibagger" — nothing more. Before
+        buying, verify these five things yourself. The tool will never do any of them:
+    </p>
+
+    <h3 class="sub">1. Business quality</h3>
+    <ul>
+        <li>Is the business understandable? (If you can't explain it in one sentence, skip.)</li>
+        <li>Moat — pricing power, brand, distribution, switching cost, or scale?</li>
+        <li>Industry tailwind vs headwind — read sector capacity/demand data</li>
+        <li>Cyclical vs structural — cyclical peaks look exactly like breakouts</li>
+    </ul>
+
+    <h3 class="sub">2. Management &amp; governance</h3>
+    <ul>
+        <li>Read last 4 annual reports — is the MD&amp;A honest about problems?</li>
+        <li>Concall transcripts — does management actually answer questions?</li>
+        <li>Related-party transactions — any suspicious patterns?</li>
+        <li>Auditor changes in last 3 years? Resignations with cause? Red flag.</li>
+        <li>Google: "[company name] fraud / SEBI / SFIO". Read everything that comes up.</li>
+    </ul>
+
+    <h3 class="sub">3. Financial sanity (beyond the 9 rules)</h3>
+    <ul>
+        <li>Debt/equity trajectory — is the turnaround funded by borrowing?</li>
+        <li>Cash flow from operations vs reported PAT — CFO/PAT should be &gt; 0.7 over 3 years</li>
+        <li>Working capital days — blowing up receivables kill many turnarounds</li>
+        <li>Capex intensity — is ROCE genuinely improving or just a mix-shift?</li>
+        <li>Is the "other income" line doing the heavy lifting? (Trejhara Q3-FY23 had ₹-302 Cr "other income" — read footnotes.)</li>
+    </ul>
+
+    <h3 class="sub">4. Valuation</h3>
+    <ul>
+        <li>PE, PEG, EV/EBITDA — vs the stock's own 5-year history and peer median</li>
+        <li>For breakouts: annualise the latest quarter and see if the PE is sane on <em>that</em> run-rate</li>
+        <li>Market-cap to sales — is it fair for this margin profile?</li>
+        <li>What's already priced in? A 2× rally in 6 months has priced in a lot.</li>
+    </ul>
+
+    <h3 class="sub">5. Position sizing &amp; exit</h3>
+    <ul>
+        <li>Max 3–5% of portfolio per small/mid-cap bet, 1–2% per micro-cap</li>
+        <li>Define upfront: what result would make you sell? What would make you add?</li>
+        <li>Liquidity — can you exit ₹X lakh without moving the price 5%? Check 30-day avg turnover.</li>
+        <li>Staggered entry &gt; lump sum. Stagger exit too.</li>
+    </ul>
+</section>
+
+<!-- ─── Blind spots ─── -->
+<section class="about-block">
+    <h2>What the tool can&rsquo;t see</h2>
+    <ul>
+        <li><strong>Qualitative governance:</strong> shady management, accounting games, circular trading, promoter lifestyle signals</li>
+        <li><strong>Sector cycles:</strong> commodity-linked breakouts look identical to durable earnings upgrades. The tool treats them the same; you mustn't.</li>
+        <li><strong>One-offs:</strong> stake sales, land sales, insurance claims, tax refunds can inflate PAT. Read the footnotes.</li>
+        <li><strong>Forward-looking signals:</strong> order-book, capacity addition, new plant commissioning — sometimes in the Screener file, sometimes not. Read management commentary yourself.</li>
+        <li><strong>Legal / regulatory risk:</strong> pending SEBI cases, tax disputes, environmental clearances</li>
+        <li><strong>Global macro:</strong> rupee, oil, Fed — these trump everything for export-driven and import-heavy businesses</li>
+        <li><strong>Pump-and-dump:</strong> the risk score flags micro-caps up 300%+ in a year, but sophisticated operators stay below that threshold. Cross-check with volume spikes and unusual options activity yourself.</li>
+    </ul>
+</section>
+
+<section class="about-block disclaimer">
+    <h2>Not investment advice</h2>
+    <p>
+        This is a personal research tool. Scores are pattern-matches, not predictions. Past pattern
+        matches producing good outcomes is no guarantee of future results. Indian equities carry market
+        risk; small- and micro-caps carry severe liquidity and fraud risk. The author takes no
+        responsibility for trades inspired by this terminal.
+    </p>
+</section>
+
+{% endblock %}

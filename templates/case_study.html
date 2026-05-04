@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% block title %}Case Study — Force Motors{% endblock %}
+
+{% block content %}
+
+<div class="page-head">
+    <h1>Case Study: Force Motors</h1>
+    <div class="meta">Reference walkthrough · how a known multibagger looks in this dataset</div>
+</div>
+
+{% if not available %}
+    <div class="empty">
+        Force Motors data not yet ingested. Make sure <code>data/fundamental/Force_Motors.xlsx</code>
+        exists, then hit <strong>Refresh</strong>.
+    </div>
+{% else %}
+
+<p style="max-width:70ch;margin-bottom:1.5rem">
+    Force Motors is a useful reference because everyone now agrees in hindsight it was a multibagger
+    — but the question is <em>could the universe + fundamental data have flagged it earlier?</em>
+    Below is what the tool sees.
+</p>
+
+<section class="section">
+    <h2>What the tool detects today</h2>
+    {% if sigs %}
+        {% for sig in sigs %}
+            <div class="signal-box">
+                <div class="head">
+                    <h3>{{ scenario_labels[sig.scenario] }} — score {{ sig.score | int }}</h3>
+                    {% if sig.confidence == 'confirmed' %}
+                        <span class="badge confirmed">✓ confirmed by fundamentals</span>
+                    {% elif sig.confidence == 'direct_data' %}
+                        <span class="badge direct">direct data</span>
+                    {% else %}
+                        <span class="badge unconfirmed">unconfirmed</span>
+                    {% endif %}
+                </div>
+                <ul class="reasons">
+                    {% for reason in sig.reasons | loadjson %}
+                        <li>{{ reason }}</li>
+                    {% endfor %}
+                </ul>
+            </div>
+        {% endfor %}
+    {% else %}
+        <div class="empty">No signals fired for Force Motors. (Still useful as a reference of what 'clean growth' looks like.)</div>
+    {% endif %}
+
+    <div class="case-quote">
+        Force Motors does <em>not</em> cleanly fit either the loss-to-profit turnaround or the
+        flat-to-doubling breakout. The company never went into losses, and quarterly profit grew
+        consistently rather than leaping from a flat baseline. Its real story is the steady
+        compounding of orders and margin expansion — a fourth pattern not in your three scenarios.
+        The model correctly stays "unconfirmed" for both rather than over-claiming confirmation.
+    </div>
+</section>
+
+<section class="section">
+    <h2>Quarterly net profit trajectory</h2>
+    {% set np_keys = quarters.keys() | list %}
+    {% set np_key = none %}
+    {% for k in np_keys %}{% if 'net profit' in k.lower() and not np_key %}{% set np_key = k %}{% endif %}{% endfor %}
+    {% if np_key %}
+        <table class="data">
+            <thead><tr>{% for p in sorted_periods %}<th class="num">{{ p }}</th>{% endfor %}</tr></thead>
+            <tbody><tr>
+                {% for p in sorted_periods %}
+                    {% set v = quarters[np_key].get(p) %}
+                    <td class="num {% if v and v > 200 %}up{% elif v and v < 0 %}down{% endif %}">{{ v | num(1) }}</td>
+                {% endfor %}
+            </tr></tbody>
+        </table>
+        <p style="margin-top:0.7rem;color:var(--ink-mute);font-size:0.85rem">
+            Notice: profits don't double from a flat base — they ramp continuously from ~₹85 Cr
+            to ₹400+ Cr over two years. That's a "growth story", not a breakout in this tool's sense.
+        </p>
+    {% endif %}
+</section>
+
+<section class="section">
+    <h2>All quarterly metrics</h2>
+    <div style="overflow-x:auto">
+        <table class="data">
+            <thead><tr>
+                <th style="position:sticky;left:0;background:var(--paper-dark)">Line item</th>
+                {% for p in sorted_periods %}<th class="num">{{ p }}</th>{% endfor %}
+            </tr></thead>
+            <tbody>
+                {% for li, periods in quarters.items() %}
+                    <tr>
+                        <td style="position:sticky;left:0;background:var(--paper);font-weight:500">{{ li }}</td>
+                        {% for p in sorted_periods %}<td class="num">{{ periods.get(p) | num(2) }}</td>{% endfor %}
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<section class="section">
+    <h2>Annual P&L</h2>
+    <div style="overflow-x:auto">
+        <table class="data">
+            <thead><tr>
+                <th style="position:sticky;left:0;background:var(--paper-dark)">Line item</th>
+                {% for p in annual_periods %}<th class="num">{{ p }}</th>{% endfor %}
+            </tr></thead>
+            <tbody>
+                {% for li, periods in annual.items() %}
+                    <tr>
+                        <td style="position:sticky;left:0;background:var(--paper);font-weight:500">{{ li }}</td>
+                        {% for p in annual_periods %}<td class="num">{{ periods.get(p) | num(2) }}</td>{% endfor %}
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<section class="section">
+    <a href="{{ url_for('stock', isin=s.isin) }}" class="btn">View full Force Motors page →</a>
+</section>
+
+{% endif %}
+
+{% endblock %}

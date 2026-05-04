@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}Multibagger{% endblock %} — Multibagger Terminal</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+<header class="header">
+    <div class="header-inner">
+        <a href="{{ url_for('dashboard') }}" class="brand">
+            multibagger<span class="accent">/</span>terminal<span class="sub">India · Equities</span>
+        </a>
+        <nav class="nav">
+            <a href="{{ url_for('dashboard') }}" {% if request.endpoint == 'dashboard' %}class="active"{% endif %}>Dashboard</a>
+            <a href="{{ url_for('scenario', name='promoter_buying') }}">Promoter</a>
+            <a href="{{ url_for('scenario', name='superstar') }}">Superstar</a>
+            <a href="{{ url_for('scenario', name='turnaround') }}">Turnaround</a>
+            <a href="{{ url_for('scenario', name='breakout') }}">Breakout</a>
+            <a href="{{ url_for('superstar_followed_route') }}" {% if request.endpoint == 'superstar_followed_route' %}class="active"{% endif %}>Copycat ★</a>
+            <a href="{{ url_for('upload_fundamental') }}">Upload</a>
+            <a href="{{ url_for('about') }}">Playbook</a>
+            <form action="{{ url_for('refresh_route') }}" method="post" style="display:inline">
+                <button type="submit" class="btn primary" style="padding:0.4rem 0.9rem">↻ Files</button>
+            </form>
+            <form action="{{ url_for('refresh_market_route') }}" method="post" style="display:inline"
+                  onsubmit="this.querySelector('button').innerText='⟳ Fetching...';this.querySelector('button').disabled=true">
+                <button type="submit" class="btn" style="padding:0.4rem 0.9rem" title="Fetch Yahoo Finance price reaction for all signal stocks (takes ~30s)">↻ Market</button>
+            </form>
+        </nav>
+    </div>
+</header>
+
+<main class="container">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for category, msg in messages %}
+        <div class="flash {{ category }}">{{ msg }}</div>
+      {% endfor %}
+    {% endwith %}
+
+    {% block content %}{% endblock %}
+</main>
+
+<footer class="footer">
+    Built with <a href="https://flask.palletsprojects.com/">Flask</a> · SQLite store ·
+    Heuristics for screening, fundamental file required for confirmation ·
+    <strong>Not investment advice.</strong>
+</footer>
+
+</body>
+</html>

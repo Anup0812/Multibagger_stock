@@ -1,0 +1,322 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+
+{% block content %}
+
+<style>
+/* Filter badges and corroborated section — inline to avoid touching
+   the shared stylesheet. Colours follow the existing badge palette
+   (warm paper background, rule-coloured borders). */
+.badge.illiquid       { background: #f5efd4; border-color: #b08a3a; color: #5a4a1f; }
+.badge.pledge-high    { background: #fbeadb; border-color: #c87a3a; color: #6c3a1a; }
+.badge.pledge-critical{ background: #f5cdcd; border-color: #a53030; color: #5a1010; }
+.badge.below-200dma   { background: #e5ddf0; border-color: #6d5ba8; color: #352858; }
+
+.corroborated {
+    margin: 0 0 1.8rem 0; padding: 1rem 1.2rem;
+    border: 2px solid var(--ink); background: var(--paper);
+    border-radius: 3px;
+}
+.corroborated h2 { margin: 0 0 0.2rem 0; font-size: 1.2rem; }
+.corroborated .tagline { color: var(--muted); font-size: 0.85rem;
+    margin: 0 0 0.8rem 0; }
+.corroborated table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+.corroborated table td { padding: 0.45rem 0.5rem; border-bottom: 1px solid var(--rule); }
+.corroborated table tr:last-child td { border-bottom: none; }
+.corroborated .n-scen { font-weight: 700; font-size: 1.05rem; color: var(--ink); }
+.corroborated .scen-tag {
+    display: inline-block; margin-right: 0.3rem; padding: 0.1rem 0.4rem;
+    font-size: 0.72rem; border: 1px solid var(--rule); border-radius: 2px;
+    background: #fbf5e3; color: var(--muted);
+}
+
+.illiquid-toggle {
+    font-size: 0.8rem; color: var(--muted);
+    padding: 0.2rem 0.6rem; border: 1px solid var(--rule);
+    border-radius: 3px; text-decoration: none;
+    display: inline-block; margin-left: 0.8rem;
+}
+.illiquid-toggle.on { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.illiquid-toggle:hover { border-color: var(--ink); }
+</style>
+
+<div class="page-head">
+    <h1>Dashboard</h1>
+    <div class="meta">
+        Snapshot <strong>{{ snap_month or '—' }}</strong> ·
+        {% set total = (counts.promoter_buying.total if counts.promoter_buying else 0) + (counts.turnaround.total if counts.turnaround else 0) + (counts.breakout.total if counts.breakout else 0) %}
+        <strong>{{ total }}</strong> signals across three scenarios ·
+        <strong>{{ n_fundamentals }}</strong> stocks with fundamental files
+        {# Liquidity toggle — when off (default), stocks with <₹2cr/day traded
+           value are hidden. The ?illiquid=1 query param reveals them; link
+           below flips between the two states. #}
+        {% if show_illiquid %}
+            <a class="illiquid-toggle on" href="{{ url_for('dashboard') }}"
+               title="Currently showing illiquid stocks — click to hide">
+                illiquid shown ×
+            </a>
+        {% else %}
+            <a class="illiquid-toggle" href="{{ url_for('dashboard', illiquid=1) }}"
+               title="Show stocks with less than ₹2cr median daily traded value (typically not safely tradeable)">
+                show illiquid
+            </a>
+        {% endif %}
+    </div>
+</div>
+
+<div class="stats-strip">
+    {% for sc, label in labels.items() %}
+        <div class="stat">
+            <div class="label">{{ label }}</div>
+            <div class="value">{{ counts[sc].total if counts.get(sc) else 0 }}</div>
+            <div class="sub">
+                {% if counts.get(sc) and counts[sc].confirmed %}
+                    {{ counts[sc].confirmed }} confirmed · {{ counts[sc].unconfirmed }} unconfirmed
+                {% elif counts.get(sc) %}
+                    All unconfirmed (upload fundamentals to verify)
+                {% else %}
+                    No matches
+                {% endif %}
+            </div>
+        </div>
+    {% endfor %}
+    <div class="stat">
+        <div class="label">Files Ingested</div>
+        <div class="value">{{ files_summary | sum(attribute='n') }}</div>
+        <div class="sub">{{ files_summary | sum(attribute='rows') }} rows total</div>
+    </div>
+</div>
+
+{# ─── Followed Superstars — copycat investing summary ─────────────── #}
+{# A small banner linking to the full /superstar-followed page. Only
+   rendered when data/superstar_followed.txt exists with at least one
+   name. Keeps the dashboard density honest — heavy data lives on its
+   own page. #}
+{% if followed_summary %}
+<section class="corroborated" style="border-style:dashed">
+    <h2 style="margin-bottom:0.4rem">★ Following {{ followed_summary.n_names }} superstar investor{{ 's' if followed_summary.n_names != 1 else '' }}</h2>
+    <p class="tagline" style="margin:0">
+        Copycat strategy:
+        {% for n in followed_summary.names_preview %}
+            <strong>{{ n }}</strong>{% if not loop.last %},{% endif %}
+        {% endfor %}
+        {% if followed_summary.n_names > 5 %} and {{ followed_summary.n_names - 5 }} more{% endif %}.
+        <a href="{{ url_for('superstar_followed_route') }}">View their recent buys →</a>
+    </p>
+</section>
+{% endif %}
+
+{# ─── Corroborated signals — highest conviction ───────────────────── #}
+{# Stocks that fire on 2+ scenarios simultaneously at the same snapshot.
+   Historical evidence (both academic and India smallcap-fund internal
+   studies) shows this cohort outperforms single-signal stocks by ~10-15
+   percentage points on 12-month follow-through. We list them in their own
+   section above the per-scenario grids so they can't get lost. #}
+{% if corroborated %}
+<section class="corroborated">
+    <h2>★ Corroborated signals ({{ corroborated | length }})</h2>
+    <p class="tagline">
+        Stocks firing on <strong>2 or more</strong> scenarios this snapshot with
+        combined score ≥ 150. Multi-signal convergence historically has the best
+        follow-through of any pattern in this dashboard.
+    </p>
+    <table>
+        <thead>
+            <tr>
+                <td style="color:var(--muted);font-size:0.75rem">#</td>
+                <td style="color:var(--muted);font-size:0.75rem">STOCK</td>
+                <td style="color:var(--muted);font-size:0.75rem">SECTOR</td>
+                <td style="color:var(--muted);font-size:0.75rem" class="num">SCENARIOS</td>
+                <td style="color:var(--muted);font-size:0.75rem">BREAKDOWN</td>
+                <td style="color:var(--muted);font-size:0.75rem" class="num">Σ SCORE</td>
+                <td style="color:var(--muted);font-size:0.75rem" class="num">M.CAP</td>
+                <td style="color:var(--muted);font-size:0.75rem">FLAGS</td>
+            </tr>
+        </thead>
+        <tbody>
+            {% for r in corroborated %}
+            <tr>
+                <td>{{ loop.index }}</td>
+                <td>
+                    <a href="{{ url_for('stock', isin=r.isin) }}" target="_blank" rel="noopener">
+                        {{ r.stock_name }}
+                    </a>
+                </td>
+                <td>{{ r.sector or '—' }}</td>
+                <td class="num"><span class="n-scen">{{ r.n_scenarios }}</span></td>
+                <td>
+                    {% for name, score in r.scenarios %}
+                        <span class="scen-tag" title="score {{ score }}">
+                            {% if name == 'promoter_buying' %}Promoter
+                            {% elif name == 'superstar' %}Superstar
+                            {% elif name == 'turnaround' %}Turnaround
+                            {% elif name == 'breakout' %}Breakout
+                            {% else %}{{ name }}
+                            {% endif %}
+                            {{ score }}
+                        </span>
+                    {% endfor %}
+                </td>
+                <td class="num"><strong>{{ r.combined_score | int }}</strong></td>
+                <td class="num">{{ r.market_cap | inr }}</td>
+                <td>
+                    {% if 'illiquid' in r.dashboard_badges %}
+                        <span class="badge illiquid" title="Median daily value < ₹2cr — hard to trade in size">illiquid</span>
+                    {% endif %}
+                    {% if 'pledge_critical' in r.dashboard_badges %}
+                        <span class="badge pledge-critical" title="Promoter pledge > 50% — structural risk">pledge {{ r.pledge_pct | int }}%</span>
+                    {% elif 'pledge_high' in r.dashboard_badges %}
+                        <span class="badge pledge-high" title="Promoter pledge > 25% — elevated risk">pledge {{ r.pledge_pct | int }}%</span>
+                    {% endif %}
+                    {% if 'below_200dma' in r.dashboard_badges %}
+                        <span class="badge below-200dma" title="Price &gt;10% below 200DMA — falling-knife risk">below 200DMA</span>
+                    {% endif %}
+                    {% if not r.dashboard_badges %}
+                        <span style="color:var(--muted);font-size:0.78rem">clean</span>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</section>
+{% endif %}
+
+{% for sc, label in labels.items() %}
+<section class="scenario-section">
+    <div class="scenario-head">
+        <h2><span class="num">{{ loop.index }}.</span>{{ label }}</h2>
+        <div class="count">
+            <strong>{{ sections[sc] | length }}</strong> shown of
+            <strong>{{ counts[sc].total if counts.get(sc) else 0 }}</strong>
+        </div>
+        <a class="more" href="{{ url_for('scenario', name=sc) }}">view all →</a>
+    </div>
+    <p class="scenario-tagline">{{ taglines[sc] }}</p>
+
+    {% if sections[sc] %}
+        <div class="card-grid">
+            {% for r in sections[sc] %}
+                <div class="card">
+                    <div class="card-head">
+                        <div>
+                            <a href="{{ url_for('stock', isin=r.isin) }}" class="card-name" target="_blank" rel="noopener">{{ r.stock_name }}</a>
+                            <div class="card-sector">{{ r.sector or '—' }}</div>
+                        </div>
+                        <div class="score-block">
+                            <div class="score-num">{{ r.score | int }}</div>
+                            <div class="score-label">conviction</div>
+                        </div>
+                    </div>
+
+                    <div>
+                        {% if r.confidence == 'confirmed' %}
+                            <span class="badge confirmed">✓ confirmed</span>
+                        {% elif r.confidence == 'partial' %}
+                            <span class="badge partial">partial fundamental match</span>
+                        {% elif r.confidence == 'pattern_weak' %}
+                            <span class="badge checked">fundamentals checked — pattern weak</span>
+                        {% elif r.confidence == 'direct_data' %}
+                            <span class="badge direct">direct data</span>
+                        {% else %}
+                            <span class="badge unconfirmed">unconfirmed — upload fundamental</span>
+                        {% endif %}
+                        {% if r.risk_score >= 50 %}
+                            <span class="badge risk-high">risk {{ r.risk_score | int }}</span>
+                        {% elif r.risk_score >= 25 %}
+                            <span class="badge risk-mid">risk {{ r.risk_score | int }}</span>
+                        {% else %}
+                            <span class="badge risk-low">risk {{ r.risk_score | int }}</span>
+                        {% endif %}
+                        {% if r.market_reaction == 'fresh' %}
+                            <span class="badge mkt-fresh" title="Market hasn't moved — opportunity intact">mkt: fresh</span>
+                        {% elif r.market_reaction == 'running' %}
+                            <span class="badge mkt-running" title="Some price movement underway">mkt: running</span>
+                        {% elif r.market_reaction == 'extended' %}
+                            <span class="badge mkt-extended" title="Significant run-up — partially priced in">mkt: extended</span>
+                        {% elif r.market_reaction == 'exhausted' %}
+                            <span class="badge mkt-exhausted" title="Move likely over — too late">mkt: exhausted</span>
+                        {% else %}
+                            <span class="badge mkt-unknown" title="Click ↻ Market to fetch Yahoo Finance price reaction">mkt: ?</span>
+                        {% endif %}
+                        {# Filter-derived badges — tag WHY the dashboard flagged this
+                           stock as elevated-risk. Score has already been adjusted
+                           in app.py; these badges surface the reason so the user
+                           isn't left wondering about a dampened score. #}
+                        {% if r.dashboard_badges %}
+                            {% if 'illiquid' in r.dashboard_badges %}
+                                <span class="badge illiquid" title="Median daily traded value below ₹2cr — hard to trade in size">illiquid</span>
+                            {% endif %}
+                            {% if 'pledge_critical' in r.dashboard_badges %}
+                                <span class="badge pledge-critical" title="Promoter pledge > 50% — structural risk, score capped">pledge {{ r.pledge_pct | int }}%</span>
+                            {% elif 'pledge_high' in r.dashboard_badges %}
+                                <span class="badge pledge-high" title="Promoter pledge > 25% — score capped at 50">pledge {{ r.pledge_pct | int }}%</span>
+                            {% endif %}
+                            {% if 'below_200dma' in r.dashboard_badges %}
+                                <span class="badge below-200dma" title="Price &gt;10% below 200DMA — possibly falling-knife situation">below 200DMA</span>
+                            {% endif %}
+                        {% endif %}
+                    </div>
+
+                    <div class="card-stats">
+                        <div class="stat-mini">
+                            <div class="label">M.Cap</div>
+                            <div class="value">{{ r.market_cap | inr }}</div>
+                        </div>
+                        <div class="stat-mini">
+                            <div class="label">1Y Δ</div>
+                            <div class="value {% if (r.year_change_pct or 0) > 0 %}up{% elif (r.year_change_pct or 0) < 0 %}down{% endif %}">
+                                {{ r.year_change_pct | pct(0) }}
+                            </div>
+                        </div>
+                        <div class="stat-mini">
+                            <div class="label">PE</div>
+                            <div class="value">{{ r.pe_ttm | num(1) }}</div>
+                        </div>
+                    </div>
+
+                    <ul class="reasons">
+                        {% for reason in r.reasons | loadjson %}
+                            {% if loop.index <= 3 %}
+                                <li>{{ reason }}</li>
+                            {% endif %}
+                        {% endfor %}
+                    </ul>
+                </div>
+            {% endfor %}
+        </div>
+    {% else %}
+        <div class="empty">No matches in this snapshot. Try refreshing after dropping new files into <code>/data</code>.</div>
+    {% endif %}
+</section>
+{% endfor %}
+
+<section class="section">
+    <h2>Files in /data</h2>
+    {% if files_summary %}
+        <table class="data">
+            <thead>
+                <tr>
+                    <th>Kind</th>
+                    <th class="num">Files</th>
+                    <th class="num">Rows</th>
+                    <th>Last Ingested</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for f in files_summary %}
+                    <tr>
+                        <td>{{ f.file_kind }}</td>
+                        <td class="num">{{ f.n }}</td>
+                        <td class="num">{{ f.rows }}</td>
+                        <td>{{ f.last }}</td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    {% else %}
+        <div class="empty">No files ingested yet. Drop files into <code>/data</code> and hit Refresh.</div>
+    {% endif %}
+</section>
+
+{% endblock %}

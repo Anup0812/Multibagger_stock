@@ -1,0 +1,736 @@
+{% extends "base.html" %}
+{% block title %}{{ s.stock_name }}{% endblock %}
+
+{% block content %}
+
+<style>
+/* Inline styles for the new refresh button and tracking strip — kept
+   here to avoid editing the shared stylesheet. Both elements are only
+   rendered on the stock detail page. */
+.btn-refresh {
+    font-size: 0.8rem; padding: 0.3rem 0.7rem;
+    border: 1px solid var(--ink); background: var(--paper);
+    color: var(--ink); cursor: pointer; border-radius: 3px;
+}
+.btn-refresh:hover { background: var(--ink); color: var(--paper); }
+
+.tracking-strip {
+    margin: 0.8rem 0 1.4rem 0; padding: 0.7rem 1rem;
+    border: 1px dashed var(--rule); border-radius: 3px;
+    font-size: 0.9rem; display: flex; gap: 1.6rem; flex-wrap: wrap;
+}
+.tracking-strip .label { color: var(--muted); font-size: 0.78rem;
+    text-transform: uppercase; letter-spacing: 0.04em; }
+.tracking-strip .value { font-weight: 600; }
+.tracking-strip .growth.up { color: var(--up); }
+.tracking-strip .growth.down { color: var(--down); }
+</style>
+
+<div class="stock-header">
+    <div>
+        <h1>{{ s.stock_name }}</h1>
+        <div class="codes">
+            ISIN {{ s.isin }} ·
+            {% if s.nse_code %}NSE: {{ s.nse_code }} ·{% endif %}
+            {% if s.bse_code %}BSE: {{ s.bse_code }} ·{% endif %}
+            {{ s.sector or 'Sector n/a' }} / {{ s.industry or 'Industry n/a' }}
+        </div>
+    </div>
+    {% if latest %}
+    <div>
+        <div class="price">{{ latest.current_price | num(2) }}</div>
+        <div class="price-meta">
+            {{ latest.market_cap | inr }} mcap ·
+            <span class="{% if (latest.day_change_pct or 0) > 0 %}up{% elif (latest.day_change_pct or 0) < 0 %}down{% endif %}">
+                {{ latest.day_change_pct | pct(2) }} day
+            </span>
+        </div>
+        <form action="{{ url_for('refresh_stock_market', isin=s.isin) }}"
+              method="post" style="margin-top:0.4rem">
+            <button type="submit" class="btn-refresh"
+                    title="Force a fresh Yahoo Finance fetch for this stock only (ignores the 6-hour cache).">
+                ↻ Refresh market data
+            </button>
+        </form>
+    </div>
+    {% endif %}
+</div>
+
+{# ─── Strategy tracking (entry price captured on first signal) ─────── #}
+{% if tracking %}
+<div class="tracking-strip">
+    <div>
+        <div class="label">First seen</div>
+        <div class="value">{{ tracking.tracking_started or '—' }}</div>
+    </div>
+    <div>
+        <div class="label">Signal source</div>
+        <div class="value">
+            {% if tracking.source == 'block_deal' %}Block/SAST/Superstar deal
+            {% elif tracking.source == 'qtr_result' %}Quarterly result
+            {% else %}{{ tracking.source or '—' }}{% endif %}
+        </div>
+    </div>
+    <div>
+        <div class="label">Entry price</div>
+        <div class="value">
+            {% if tracking.entry_price %}{{ tracking.entry_price | num(2) }}
+            {% else %}not captured{% endif %}
+        </div>
+    </div>
+    {% if tracking.growth_pct is defined and tracking.growth_pct is not none %}
+    <div>
+        <div class="label">Growth since signal</div>
+        <div class="value growth {% if tracking.growth_pct > 0 %}up{% elif tracking.growth_pct < 0 %}down{% endif %}">
+            {{ '%+.1f' | format(tracking.growth_pct) }}%
+        </div>
+    </div>
+    {% endif %}
+</div>
+{% endif %}
+{# ─── Signals ───────────────────────────────────────────────── #}
+<section class="section">
+    <h2>Signals fired</h2>
+    {% if sigs %}
+        {% for sig in sigs %}
+            <div class="signal-box">
+                <div class="head">
+                    <h3>{{ scenario_labels.get(sig.scenario, sig.scenario) }}</h3>
+                    <div>
+                        <span class="badge" style="background:var(--paper);border-color:var(--ink);color:var(--ink)">
+                            score {{ sig.score | int }}
+                        </span>
+                        {% if sig.confidence == 'confirmed' %}
+                            <span class="badge confirmed">✓ confirmed</span>
+                        {% elif sig.confidence == 'partial' %}
+                            <span class="badge partial">partial fundamental match</span>
+                        {% elif sig.confidence == 'pattern_weak' %}
+                            <span class="badge checked">fundamentals checked — pattern weak</span>
+                        {% elif sig.confidence == 'direct_data' %}
+                            <span class="badge direct">direct data</span>
+                        {% else %}
+                            <span class="badge unconfirmed">unconfirmed — upload fundamental</span>
+                        {% endif %}
+                        {% if sig.risk_score >= 50 %}
+                            <span class="badge risk-high">risk {{ sig.risk_score | int }}</span>
+                        {% elif sig.risk_score >= 25 %}
+                            <span class="badge risk-mid">risk {{ sig.risk_score | int }}</span>
+                        {% else %}
+                            <span class="badge risk-low">risk {{ sig.risk_score | int }}</span>
+                        {% endif %}
+                    </div>
+                </div>
+                <ul class="reasons">
+                    {% for reason in sig.reasons | loadjson %}
+                        <li>{{ reason }}</li>
+                    {% endfor %}
+                </ul>
+                {% set risk_reasons = sig.risk_reasons | loadjson %}
+                {% if risk_reasons %}
+                <div style="margin-top:0.7rem;padding-top:0.6rem;border-top:1px dotted var(--line)">
+                    <div class="card-sector" style="margin-bottom:0.4rem">Risk flags</div>
+                    <ul class="reasons" style="font-size:0.8rem">
+                        {% for rr in risk_reasons %}<li>{{ rr }}</li>{% endfor %}
+                    </ul>
+                </div>
+                {% endif %}
+            </div>
+        {% endfor %}
+    {% else %}
+        <div class="empty">No multibagger signals fired for this stock.</div>
+    {% endif %}
+</section>
+
+{# ─── Latest KPIs ─────────────────────────────────────────────── #}
+{% if latest %}
+<section class="section">
+    <h2>Latest snapshot ({{ latest.snapshot_month }})</h2>
+    <div class="kv-grid">
+        <div class="kv"><div class="k">Op Revenue Qtr</div><div class="v">{{ latest.op_revenue_qtr | inr }}</div></div>
+        <div class="kv"><div class="k">Net Profit Qtr</div><div class="v">{{ latest.net_profit_qtr | inr }}</div></div>
+        <div class="kv"><div class="k">Op Margin Qtr</div><div class="v">{{ latest.op_margin_qtr_pct | pct(1) }}</div></div>
+        <div class="kv"><div class="k">Op Margin 4Q ago</div><div class="v">{{ latest.op_margin_4qtr_ago_pct | pct(1) }}</div></div>
+        <div class="kv"><div class="k">Revenue YoY</div><div class="v">{{ latest.revenue_yoy_growth_pct | pct(1) }}</div></div>
+        <div class="kv"><div class="k">NP YoY</div><div class="v">{{ latest.net_profit_yoy_growth_pct | pct(1) }}</div></div>
+        <div class="kv"><div class="k">Net Profit Annual</div><div class="v">{{ latest.net_profit_annual | inr }}</div></div>
+        <div class="kv"><div class="k">CFO Annual</div><div class="v">{{ latest.cash_op_annual | inr }}</div></div>
+        <div class="kv"><div class="k">PE TTM</div><div class="v">{{ latest.pe_ttm | num(1) }}</div></div>
+        <div class="kv"><div class="k">Forward PE</div><div class="v">{{ latest.forward_pe | num(1) }}</div></div>
+        <div class="kv"><div class="k">PEG</div><div class="v">{{ latest.peg | num(2) }}</div></div>
+        <div class="kv"><div class="k">P/B</div><div class="v">{{ latest.pb | num(2) }}</div></div>
+        <div class="kv"><div class="k">ROE</div><div class="v">{{ latest.roe_pct | pct(1) }}</div></div>
+        <div class="kv"><div class="k">Piotroski</div><div class="v">{{ latest.piotroski or '—' }}/9</div></div>
+        <div class="kv"><div class="k">1Y Change</div><div class="v {% if (latest.year_change_pct or 0) > 0 %}up{% elif (latest.year_change_pct or 0) < 0 %}down{% endif %}">{{ latest.year_change_pct | pct(1) }}</div></div>
+        <div class="kv"><div class="k">3Y Change</div><div class="v">{{ latest.three_yr_change_pct | pct(1) }}</div></div>
+        <div class="kv"><div class="k">5Y Change</div><div class="v">{{ latest.five_yr_change_pct | pct(1) }}</div></div>
+    </div>
+</section>
+
+{# ─── Shareholding pattern ───────────────────────────────────── #}
+{% set prom   = latest.promoter_pct or 0 %}
+{% set inst   = latest.inst_pct or 0 %}
+{% set fii    = latest.fii_pct or 0 %}
+{% set mf     = latest.mf_pct or 0 %}
+{% set dii    = (inst - fii) if (inst and fii) else (inst or 0) %}
+{% set public = 100 - prom - inst %}
+{% if public < 0 %}{% set public = 0 %}{% endif %}
+{% set total_known = prom + inst %}
+
+<section class="section">
+    <h2>Shareholding pattern <span class="section-sub">latest quarter · from shareholding_technical.xlsx</span></h2>
+
+    {# Stacked horizontal bar #}
+    <div class="sh-bar">
+        <div class="sh-bar-seg sh-promoter" style="width: {{ prom }}%" title="Promoter {{ prom | num(2) }}%">
+            {% if prom >= 6 %}<span>Promoter {{ prom | num(1) }}%</span>{% endif %}
+        </div>
+        <div class="sh-bar-seg sh-fii" style="width: {{ fii }}%" title="FII {{ fii | num(2) }}%">
+            {% if fii >= 6 %}<span>FII {{ fii | num(1) }}%</span>{% endif %}
+        </div>
+        <div class="sh-bar-seg sh-dii" style="width: {{ dii }}%" title="DII {{ dii | num(2) }}%">
+            {% if dii >= 6 %}<span>DII {{ dii | num(1) }}%</span>{% endif %}
+        </div>
+        <div class="sh-bar-seg sh-public" style="width: {{ public }}%" title="Public {{ public | num(2) }}%">
+            {% if public >= 6 %}<span>Public {{ public | num(1) }}%</span>{% endif %}
+        </div>
+    </div>
+    <div class="sh-legend">
+        <span><i class="sh-swatch sh-promoter"></i>Promoter</span>
+        <span><i class="sh-swatch sh-fii"></i>FII</span>
+        <span><i class="sh-swatch sh-dii"></i>DII (Institutional − FII)</span>
+        <span><i class="sh-swatch sh-public"></i>Public &amp; Others</span>
+    </div>
+
+    {# Full detail table #}
+    <table class="sh-table">
+        <thead>
+            <tr>
+                <th>Holder</th>
+                <th class="num">Current %</th>
+                <th class="num">Δ QoQ</th>
+                <th class="num">Δ 4 Qtr</th>
+                <th class="num">Δ 8 Qtr</th>
+                <th class="num">Δ 1 Month</th>
+                <th>Signal</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong class="sh-label sh-promoter">Promoter</strong></td>
+                <td class="num"><strong>{{ latest.promoter_pct | num(2) }}%</strong></td>
+                <td class="num {% if (latest.promoter_qoq_pct or 0) > 0 %}up{% elif (latest.promoter_qoq_pct or 0) < 0 %}down{% endif %}">{{ latest.promoter_qoq_pct | pct(2) }}</td>
+                <td class="num {% if (latest.promoter_4qtr_pct or 0) > 0 %}up{% elif (latest.promoter_4qtr_pct or 0) < 0 %}down{% endif %}">{{ latest.promoter_4qtr_pct | pct(2) }}</td>
+                <td class="num {% if (latest.promoter_8qtr_pct or 0) > 0 %}up{% elif (latest.promoter_8qtr_pct or 0) < 0 %}down{% endif %}">{{ latest.promoter_8qtr_pct | pct(2) }}</td>
+                <td class="num">—</td>
+                <td>
+                    {% if (latest.promoter_qoq_pct or 0) >= 1 %}
+                        <span class="sh-tag accum">accumulating</span>
+                    {% elif (latest.promoter_qoq_pct or 0) <= -1 %}
+                        <span class="sh-tag divest">divesting</span>
+                    {% else %}
+                        <span class="sh-tag neutral">stable</span>
+                    {% endif %}
+                </td>
+            </tr>
+            <tr class="sh-subrow">
+                <td><span class="sh-sub">↳ Pledge</span></td>
+                <td class="num">{{ latest.pledge_pct | num(2) }}%</td>
+                <td class="num {% if (latest.pledge_qoq_pct or 0) > 0 %}down{% elif (latest.pledge_qoq_pct or 0) < 0 %}up{% endif %}">{{ latest.pledge_qoq_pct | pct(2) }}</td>
+                <td class="num">—</td>
+                <td class="num">—</td>
+                <td class="num">—</td>
+                <td>
+                    {% if (latest.pledge_pct or 0) >= 25 %}
+                        <span class="sh-tag divest">elevated risk</span>
+                    {% elif (latest.pledge_pct or 0) >= 10 %}
+                        <span class="sh-tag warn">present</span>
+                    {% elif (latest.pledge_pct or 0) > 0 %}
+                        <span class="sh-tag neutral">low</span>
+                    {% else %}
+                        <span class="sh-tag accum">none</span>
+                    {% endif %}
+                </td>
+            </tr>
+
+            <tr>
+                <td><strong class="sh-label sh-fii">FII</strong></td>
+                <td class="num"><strong>{{ latest.fii_pct | num(2) }}%</strong></td>
+                <td class="num {% if (latest.fii_qoq_pct or 0) > 0 %}up{% elif (latest.fii_qoq_pct or 0) < 0 %}down{% endif %}">{{ latest.fii_qoq_pct | pct(2) }}</td>
+                <td class="num {% if (latest.fii_4qtr_pct or 0) > 0 %}up{% elif (latest.fii_4qtr_pct or 0) < 0 %}down{% endif %}">{{ latest.fii_4qtr_pct | pct(2) }}</td>
+                <td class="num">—</td>
+                <td class="num">—</td>
+                <td>
+                    {% if (latest.fii_qoq_pct or 0) >= 0.5 %}
+                        <span class="sh-tag accum">buying</span>
+                    {% elif (latest.fii_qoq_pct or 0) <= -0.5 %}
+                        <span class="sh-tag divest">selling</span>
+                    {% else %}
+                        <span class="sh-tag neutral">flat</span>
+                    {% endif %}
+                </td>
+            </tr>
+
+            <tr>
+                <td><strong class="sh-label sh-dii">DII (total institutional)</strong></td>
+                <td class="num"><strong>{{ latest.inst_pct | num(2) }}%</strong></td>
+                <td class="num {% if (latest.inst_qoq_pct or 0) > 0 %}up{% elif (latest.inst_qoq_pct or 0) < 0 %}down{% endif %}">{{ latest.inst_qoq_pct | pct(2) }}</td>
+                <td class="num">—</td>
+                <td class="num">—</td>
+                <td class="num">—</td>
+                <td>
+                    {% if (latest.inst_qoq_pct or 0) >= 0.5 %}
+                        <span class="sh-tag accum">buying</span>
+                    {% elif (latest.inst_qoq_pct or 0) <= -0.5 %}
+                        <span class="sh-tag divest">selling</span>
+                    {% else %}
+                        <span class="sh-tag neutral">flat</span>
+                    {% endif %}
+                </td>
+            </tr>
+            <tr class="sh-subrow">
+                <td><span class="sh-sub">↳ Mutual Funds</span></td>
+                <td class="num">{{ latest.mf_pct | num(2) }}%</td>
+                <td class="num {% if (latest.mf_qoq_pct or 0) > 0 %}up{% elif (latest.mf_qoq_pct or 0) < 0 %}down{% endif %}">{{ latest.mf_qoq_pct | pct(2) }}</td>
+                <td class="num {% if (latest.mf_4qtr_pct or 0) > 0 %}up{% elif (latest.mf_4qtr_pct or 0) < 0 %}down{% endif %}">{{ latest.mf_4qtr_pct | pct(2) }}</td>
+                <td class="num">—</td>
+                <td class="num">—</td>
+                <td>
+                    {% if (latest.mf_qoq_pct or 0) >= 0.5 %}
+                        <span class="sh-tag accum">buying</span>
+                    {% elif (latest.mf_qoq_pct or 0) <= -0.5 %}
+                        <span class="sh-tag divest">selling</span>
+                    {% else %}
+                        <span class="sh-tag neutral">flat</span>
+                    {% endif %}
+                </td>
+            </tr>
+
+            <tr>
+                <td><strong class="sh-label sh-public">Public &amp; Others</strong></td>
+                <td class="num"><strong>{{ public | num(2) }}%</strong></td>
+                <td class="num" colspan="4">(derived = 100 − Promoter − Institutional)</td>
+                <td>
+                    {% if public >= 50 %}
+                        <span class="sh-tag warn">high retail</span>
+                    {% elif public >= 25 %}
+                        <span class="sh-tag neutral">moderate</span>
+                    {% else %}
+                        <span class="sh-tag accum">low float to retail</span>
+                    {% endif %}
+                </td>
+            </tr>
+        </tbody>
+    </table>
+
+    <div class="sh-footnote">
+        <strong>Totals</strong> — Promoter + Institutional = {{ total_known | num(2) }}%, implied Public = {{ public | num(2) }}%.
+        Green = increasing stake, red = decreasing. For pledge, green = pledge falling (good), red = pledge rising (bad).
+        DII is computed as Institutional − FII. All values from the latest quarter's shareholding pattern filing as reported by Trendlyne.
+    </div>
+</section>
+
+{% endif %}
+
+{# ─── Recent deals ────────────────────────────────────────────── #}
+<section class="section">
+    <h2>Recent deals & disclosures ({{ deals | length }})</h2>
+    {% if deals %}
+        <table class="data">
+            <thead>
+                <tr>
+                    <th>Date</th>
+                    <th>Kind</th>
+                    <th>Client</th>
+                    <th>Cat.</th>
+                    <th>Action</th>
+                    <th class="num">Qty</th>
+                    <th class="num">Price</th>
+                    <th class="num">Traded %</th>
+                    <th class="num">Post Hold %</th>
+                    <th>Mode</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for d in deals %}
+                    <tr>
+                        <td>{{ d.deal_date or '—' }}</td>
+                        <td>{{ d.deal_kind }}</td>
+                        <td>{{ d.client_name or '—' }}</td>
+                        <td>{{ d.client_category or '—' }}</td>
+                        <td>{{ d.action or '—' }}</td>
+                        <td class="num">{{ d.quantity | num(0) }}</td>
+                        <td class="num">{{ d.price | num(1) }}</td>
+                        <td class="num">{{ d.traded_pct | num(3) }}</td>
+                        <td class="num">{{ d.post_holding | num(3) }}</td>
+                        <td>{{ d.mode or '—' }}</td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    {% else %}
+        <div class="empty">No deals on record for this stock in the latest deal files.</div>
+    {% endif %}
+</section>
+
+{# ─── Recent qtr results ──────────────────────────────────────── #}
+{% if qresults %}
+<section class="section">
+    <h2>Quarterly results</h2>
+    <table class="data">
+        <thead><tr>
+            <th>Date</th><th class="num">Revenue</th><th class="num">Rev YoY</th>
+            <th class="num">Net Profit</th><th class="num">NP YoY</th>
+            <th class="num">Op Margin</th><th class="num">NP Surprise</th>
+        </tr></thead>
+        <tbody>
+            {% for r in qresults %}
+                <tr>
+                    <td>{{ r.result_date }}</td>
+                    <td class="num">{{ r.op_revenue_qtr | inr }}</td>
+                    <td class="num">{{ r.revenue_yoy_pct | pct(1) }}</td>
+                    <td class="num">{{ r.net_profit_qtr | inr }}</td>
+                    <td class="num">{{ r.net_profit_yoy_pct | pct(1) }}</td>
+                    <td class="num">{{ r.op_margin_pct | pct(1) }}</td>
+                    <td class="num">{{ r.net_profit_surprise_pct | pct(1) }}</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</section>
+{% endif %}
+
+{# ─── Salaries ────────────────────────────────────────────────── #}
+{% if salaries %}
+<section class="section">
+    <h2>Top executive remuneration</h2>
+    <table class="data">
+        <thead><tr>
+            <th>Role</th><th>Person</th><th>Designation</th>
+            <th class="num">Pay (₹L)</th><th class="num">% Revenue</th><th class="num">% Net Profit</th>
+            <th>Reported</th>
+        </tr></thead>
+        <tbody>
+            {% for sal in salaries %}
+                <tr>
+                    <td>{{ sal.role }}</td>
+                    <td>{{ sal.person_name }}</td>
+                    <td>{{ sal.designation or '—' }}</td>
+                    <td class="num">{{ sal.remuneration_lakhs | num(0) }}</td>
+                    <td class="num">{{ sal.pct_revenue | pct(2) }}</td>
+                    <td class="num {% if (sal.pct_profit or 0) > 10 %}down{% endif %}">{{ sal.pct_profit | pct(2) }}</td>
+                    <td>{{ sal.reported_date or '—' }}</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</section>
+{% endif %}
+
+{# ─── Market reaction (Yahoo Finance) ─────────────────────────── #}
+<section class="section">
+    <h2>Market reaction (Yahoo Finance)</h2>
+    {% if market %}
+        <div class="signal-box" style="border-left-color:
+            {% if market.classification == 'fresh' %}var(--green)
+            {% elif market.classification == 'running' %}var(--amber)
+            {% elif market.classification == 'extended' %}#d97706
+            {% elif market.classification == 'exhausted' %}var(--vermillion)
+            {% else %}var(--ink-mute){% endif %}">
+            <div class="head">
+                <h3>
+                    {% if market.classification == 'fresh' %}Fresh — market hasn't reacted yet
+                    {% elif market.classification == 'running' %}Running — market noticing
+                    {% elif market.classification == 'extended' %}Extended — mostly priced in
+                    {% elif market.classification == 'exhausted' %}Exhausted — move likely over
+                    {% endif %}
+                </h3>
+                <div>
+                    <span class="badge" style="background:var(--paper);border-color:var(--ink);color:var(--ink)">
+                        reaction score {{ market.reaction_score | int }}/100
+                    </span>
+                    <span class="badge mkt-{{ market.classification }}">{{ market.classification }}</span>
+                </div>
+            </div>
+            <div class="kv-grid" style="margin-top:0.8rem">
+                <div class="kv"><div class="k">Current Price (Yahoo)</div><div class="v">{{ market.current_price | num(2) }}</div></div>
+                <div class="kv"><div class="k">1 Week</div><div class="v {% if (market.week_change_pct or 0) > 0 %}up{% elif (market.week_change_pct or 0) < 0 %}down{% endif %}">{{ market.week_change_pct | pct(1) }}</div></div>
+                <div class="kv"><div class="k">1 Month</div><div class="v {% if (market.month_change_pct or 0) > 0 %}up{% elif (market.month_change_pct or 0) < 0 %}down{% endif %}">{{ market.month_change_pct | pct(1) }}</div></div>
+                <div class="kv"><div class="k">3 Month</div><div class="v {% if (market.three_month_change_pct or 0) > 0 %}up{% elif (market.three_month_change_pct or 0) < 0 %}down{% endif %}">{{ market.three_month_change_pct | pct(1) }}</div></div>
+                <div class="kv"><div class="k">6 Month</div><div class="v {% if (market.six_month_change_pct or 0) > 0 %}up{% elif (market.six_month_change_pct or 0) < 0 %}down{% endif %}">{{ market.six_month_change_pct | pct(1) }}</div></div>
+                <div class="kv"><div class="k">1 Year</div><div class="v {% if (market.year_change_pct or 0) > 0 %}up{% elif (market.year_change_pct or 0) < 0 %}down{% endif %}">{{ market.year_change_pct | pct(1) }}</div></div>
+                <div class="kv"><div class="k">From 52w High</div><div class="v">{{ market.pct_from_52w_high | pct(1) }}</div></div>
+                <div class="kv"><div class="k">Above 52w Low</div><div class="v up">{{ market.pct_from_52w_low | pct(1) }}</div></div>
+                {% if market.since_result_pct is not none %}
+                <div class="kv"><div class="k">Since Last Result</div><div class="v {% if market.since_result_pct > 0 %}up{% elif market.since_result_pct < 0 %}down{% endif %}">{{ market.since_result_pct | pct(1) }}</div></div>
+                {% endif %}
+            </div>
+            <ul class="reasons" style="margin-top:0.8rem">
+                {% for reason in market.reasons | loadjson %}
+                    <li>{{ reason }}</li>
+                {% endfor %}
+            </ul>
+            <div style="margin-top:0.6rem;font-family:'IBM Plex Mono',monospace;font-size:0.7rem;color:var(--ink-mute);text-transform:uppercase;letter-spacing:0.08em">
+                Ticker: {{ market.ticker_used }} · Fetched {{ market.as_of }}
+            </div>
+        </div>
+    {% else %}
+        <div class="empty">
+            No market reaction data yet. Click <strong>↻ Market</strong> in the top nav to fetch
+            Yahoo Finance price history and classify where in the cycle this stock is.
+        </div>
+    {% endif %}
+</section>
+
+{# ─── Quality Checklist (runs against fundamental file) ────────── #}
+{% if has_fundamental and quality %}
+<section class="section">
+    <h2>Quality checklist
+        <span class="section-sub">leverage · earnings quality · accounting honesty</span>
+    </h2>
+
+    <div class="qc-summary qc-verdict-{{ quality.summary.verdict }}">
+        <div class="qc-score">
+            <div class="qc-score-num">{{ quality.summary.score_pct }}<span>/100</span></div>
+            <div class="qc-score-label">{{ quality.summary.verdict_label }}</div>
+        </div>
+        <div class="qc-counts">
+            <span class="qc-count qc-pass">{{ quality.summary.passed }} pass</span>
+            <span class="qc-count qc-warn">{{ quality.summary.warnings }} warn</span>
+            <span class="qc-count qc-fail">{{ quality.summary.failed }} fail</span>
+            {% if quality.summary.no_data > 0 %}
+                <span class="qc-count qc-nodata">{{ quality.summary.no_data }} no-data</span>
+            {% endif %}
+        </div>
+        <div class="qc-disclaimer">
+            Independent of the main signal scores. Doesn't gate buy decisions — use as a second lens.
+            "No data" checks are excluded from the score calculation.
+        </div>
+    </div>
+
+    {% for section_name, checks in quality.sections %}
+        <h3 class="qc-section-title">{{ section_name }}</h3>
+        <div class="qc-checks">
+            {% for c in checks %}
+                <div class="qc-check qc-status-{{ c.status }}">
+                    <div class="qc-check-head">
+                        <span class="qc-icon">
+                            {% if c.status == 'pass' %}✓
+                            {% elif c.status == 'warn' %}⚠
+                            {% elif c.status == 'fail' %}✗
+                            {% else %}?
+                            {% endif %}
+                        </span>
+                        <span class="qc-name">{{ c.name }}</span>
+                        <span class="qc-earned">{{ c.earned }}<span class="qc-of">/{{ c.weight }}</span></span>
+                    </div>
+                    <div class="qc-value">{{ c.value }}</div>
+                    <div class="qc-verdict">{{ c.verdict }}</div>
+                    {% if c.thresholds %}
+                        <div class="qc-thresholds">{{ c.thresholds }}</div>
+                    {% endif %}
+                    {% if c.tip %}
+                        <div class="qc-tip">💡 {{ c.tip }}</div>
+                    {% endif %}
+                </div>
+            {% endfor %}
+        </div>
+    {% endfor %}
+</section>
+{% endif %}
+
+{# ─── Fraud Detection Checklist (SOIC-inspired) ────────────────── #}
+{% if has_fundamental and fraud %}
+<section class="section">
+    <h2>Fraud detection
+        <span class="section-sub">SOIC-inspired · forensic red-flag checks</span>
+    </h2>
+
+    <div class="fd-summary fd-verdict-{{ fraud.summary.verdict }}">
+        <div class="fd-score">
+            <div class="fd-score-num">{{ fraud.summary.fraud_score }}<span>/100</span></div>
+            <div class="fd-score-label">{{ fraud.summary.verdict_label }}</div>
+        </div>
+        <div class="fd-counts">
+            <span class="fd-count fd-red">{{ fraud.summary.red_count }} red</span>
+            <span class="fd-count fd-amber">{{ fraud.summary.amber_count }} amber</span>
+            <span class="fd-count fd-clean">{{ fraud.summary.clean_count }} clean</span>
+            {% if fraud.summary.na_count > 0 %}
+                <span class="fd-count fd-na">{{ fraud.summary.na_count }} n/a</span>
+            {% endif %}
+        </div>
+        <div class="fd-disclaimer">
+            100 = all clear. 0 = every check raised a flag. Score penalties applied per severity.
+            Red flags don't mean fraud — they mean "investigate before buying".
+        </div>
+    </div>
+
+    {% for section_name, checks in fraud.sections %}
+        <h3 class="fd-section-title">{{ section_name }}</h3>
+        <div class="fd-checks">
+            {% for c in checks %}
+                <div class="fd-check fd-status-{{ c.status }}">
+                    <div class="fd-check-head">
+                        <span class="fd-icon">
+                            {% if c.status == 'clean' %}✓
+                            {% elif c.status == 'amber' %}⚠
+                            {% elif c.status == 'red' %}🚩
+                            {% else %}?
+                            {% endif %}
+                        </span>
+                        <span class="fd-name">{{ c.name }}</span>
+                    </div>
+                    <div class="fd-value">{{ c.value }}</div>
+                    <div class="fd-note">{{ c.note }}</div>
+                    {% if c.tip %}
+                        <div class="fd-tip">💡 {{ c.tip }}</div>
+                    {% endif %}
+                </div>
+            {% endfor %}
+        </div>
+    {% endfor %}
+
+    {# Manual checks (external data — can't compute) #}
+    <h3 class="fd-section-title fd-manual-title">Manual checks — requires Annual Report</h3>
+    <p class="fd-manual-intro">
+        These forensic checks <em>cannot</em> be computed from Screener data. They need the full
+        Annual Report, auditor report, or external research. Do these yourself before acting on
+        the rest of this page.
+    </p>
+    <div class="fd-manual-grid">
+        {% for name, tip in fraud.manual_checks %}
+            <div class="fd-manual-card">
+                <div class="fd-manual-head">
+                    <span class="fd-icon fd-icon-manual">📋</span>
+                    <span class="fd-manual-name">{{ name }}</span>
+                </div>
+                <div class="fd-manual-tip">{{ tip }}</div>
+            </div>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
+
+{# ─── Fundamental data ────────────────────────────────────────── #}
+{% if has_fundamental %}
+<section class="section">
+    <h2>Fundamental history (from per-stock file)</h2>
+
+    {# File provenance — confirm the right Screener file is loaded #}
+    {% if fund_source %}
+    <div class="fund-source-panel">
+        <div class="fund-source-header">
+            <span class="fund-source-icon">📄</span>
+            <strong>Data read from:</strong>
+            {% for fm in fund_source.file_meta %}
+                <span class="fund-source-file">
+                    <code>data/fundamental/{{ fm.filepath.split('/')[-1].split('\\')[-1] }}</code>
+                </span>
+            {% endfor %}
+        </div>
+        <div class="fund-source-meta">
+            {% for fm in fund_source.file_meta %}
+                {% if fm.ingested_at %}
+                    <span>Ingested: <code>{{ fm.ingested_at[:10] }} {{ fm.ingested_at[11:16] }}</code></span>
+                {% endif %}
+                {% if fm.size_bytes %}
+                    <span>Size: <code>{{ (fm.size_bytes / 1024) | round(1) }} KB</code></span>
+                {% endif %}
+                {% if fm.rows_added %}
+                    <span>Rows parsed: <code>{{ fm.rows_added }}</code></span>
+                {% endif %}
+            {% endfor %}
+        </div>
+        <table class="fund-source-sheets">
+            <thead>
+                <tr>
+                    <th>Sheet read</th>
+                    <th>Line items</th>
+                    <th>Period coverage</th>
+                    <th>Used for</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% if 'quarterly' in fund_source.stmt_stats %}
+                    {% set q = fund_source.stmt_stats.quarterly %}
+                    <tr>
+                        <td><code>Quarters</code></td>
+                        <td>{{ q.items }}</td>
+                        <td><strong>{{ q.count }}</strong> quarters: {{ q.first }} → {{ q.last }}</td>
+                        <td>Latest quarter PAT, preceding quarters, YoY quarter, OPM</td>
+                    </tr>
+                {% endif %}
+                {% if 'pl' in fund_source.stmt_stats %}
+                    {% set p = fund_source.stmt_stats.pl %}
+                    <tr>
+                        <td><code>Profit &amp; Loss</code> (annual)</td>
+                        <td>{{ p.items }}</td>
+                        <td><strong>{{ p.count }}</strong> years: {{ p.first }} → {{ p.last }}</td>
+                        <td>Last year PAT, preceding year PAT, 5-year average earnings</td>
+                    </tr>
+                {% endif %}
+                {% if 'balance_sheet' in fund_source.stmt_stats %}
+                    {% set b = fund_source.stmt_stats.balance_sheet %}
+                    <tr>
+                        <td><code>Balance Sheet</code></td>
+                        <td>{{ b.items }}</td>
+                        <td><strong>{{ b.count }}</strong> years: {{ b.first }} → {{ b.last }}</td>
+                        <td>Reference only (not used by strict rules)</td>
+                    </tr>
+                {% endif %}
+                {% if 'cash_flow' in fund_source.stmt_stats %}
+                    {% set c = fund_source.stmt_stats.cash_flow %}
+                    <tr>
+                        <td><code>Cash Flow</code></td>
+                        <td>{{ c.items }}</td>
+                        <td><strong>{{ c.count }}</strong> years: {{ c.first }} → {{ c.last }}</td>
+                        <td>Reference only (not used by strict rules)</td>
+                    </tr>
+                {% endif %}
+            </tbody>
+        </table>
+        <div class="fund-source-hint">
+            Wrong company or stale data? Delete the file from <code>data/fundamental/</code>,
+            drop the correct Screener xlsx, then click <strong>↻ Files</strong>.
+        </div>
+    </div>
+    {% endif %}
+
+    {% for stmt, label in [('quarterly', 'Quarterly'), ('pl', 'Profit & Loss'), ('balance_sheet', 'Balance Sheet'), ('cash_flow', 'Cash Flow')] %}
+        {% if stmt in fund_pivot %}
+            <h3 style="font-family:'IBM Plex Serif',serif;margin:1.5rem 0 0.6rem">{{ label }}</h3>
+            <div style="overflow-x:auto">
+            <table class="data">
+                <thead>
+                    <tr>
+                        <th style="position:sticky;left:0;background:var(--paper-dark)">Line item</th>
+                        {% for p in fund_pivot[stmt].periods %}
+                            <th class="num">{{ p }}</th>
+                        {% endfor %}
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for li, periods in fund_pivot[stmt]['items'].items() %}
+                        <tr>
+                            <td style="position:sticky;left:0;background:var(--paper);font-weight:500">{{ li }}</td>
+                            {% for p in fund_pivot[stmt].periods %}
+                                <td class="num">{{ periods.get(p) | num(2) }}</td>
+                            {% endfor %}
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            </div>
+        {% endif %}
+    {% endfor %}
+</section>
+{% else %}
+<section class="section">
+    <h2>Fundamental file</h2>
+    <div class="empty warn">
+        No fundamental file uploaded for this stock yet. Upload a Screener.in xlsx to confirm
+        signals — <a href="{{ url_for('upload_fundamental') }}">upload one →</a>
+    </div>
+</section>
+{% endif %}
+
+{% endblock %}

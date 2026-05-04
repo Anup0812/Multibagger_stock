@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Upload fundamental{% endblock %}
+
+{% block content %}
+
+<div class="page-head">
+    <h1>Upload fundamental file</h1>
+    <div class="meta">
+        Drop a Screener.in xlsx for a stock to <strong>confirm</strong> turnaround and breakout signals
+    </div>
+</div>
+
+<section class="section">
+    <p style="max-width:70ch">
+        The universe data only gives a single snapshot per month, so turnaround and breakout
+        scenarios are flagged as heuristic guesses. Uploading the per-stock Screener xlsx
+        gives the tool 12+ quarters of history to verify the pattern. Filename should be the
+        stock name, e.g. <code>Force_Motors.xlsx</code> or <code>Tata_Steel.xlsx</code>.
+    </p>
+
+    <form method="post" enctype="multipart/form-data" style="margin-top:1.5rem;padding:1.5rem;background:var(--paper-dark);border:1px solid var(--line)">
+        <input type="file" name="file" accept=".xlsx" required>
+        <button type="submit" class="btn primary" style="margin-left:1rem">Upload &amp; recompute</button>
+    </form>
+</section>
+
+<section class="section">
+    <h2>Stocks waiting for fundamental confirmation (top {{ unconfirmed | length }})</h2>
+    <p style="color:var(--ink-mute);font-size:0.9rem">
+        These are flagged by heuristic in the latest snapshot but have no per-stock fundamental file yet.
+        Upload the Screener xlsx for any of them to flip the badge from "unconfirmed" to "confirmed" (or rule it out).
+    </p>
+    {% if unconfirmed %}
+        <table class="data">
+            <thead>
+                <tr>
+                    <th>Stock</th>
+                    <th>ISIN</th>
+                    <th class="num">Scenarios</th>
+                    <th class="num">Max score</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for u in unconfirmed %}
+                    <tr>
+                        <td><a href="{{ url_for('stock', isin=u.isin) }}" class="stock-link" target="_blank" rel="noopener">{{ u.stock_name }}</a></td>
+                        <td>{{ u.isin }}</td>
+                        <td class="num">{{ u.n_scen }}</td>
+                        <td class="num">{{ u.max_score | int }}</td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    {% else %}
+        <div class="empty">No unconfirmed candidates right now. Either nothing matched, or every match already has a fundamental file.</div>
+    {% endif %}
+</section>
+
+{% endblock %}

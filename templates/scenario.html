@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% block title %}{{ label }}{% endblock %}
+
+{% block content %}
+
+<div class="page-head">
+    <h1>{{ label }}</h1>
+    <div class="meta">
+        Snapshot <strong>{{ snap_month or '—' }}</strong> ·
+        <strong>{{ rows | length }}</strong> matches shown (max 200)
+    </div>
+    <p class="scenario-tagline" style="margin-top:0.7rem">{{ tagline }}</p>
+</div>
+
+<form class="toolbar" method="get">
+    <label>Sort by</label>
+    <select name="sort" onchange="this.form.submit()">
+        <option value="score" {% if sort == 'score' %}selected{% endif %}>Conviction score</option>
+        <option value="risk"  {% if sort == 'risk'  %}selected{% endif %}>Risk (low first)</option>
+        <option value="market" {% if sort == 'market' %}selected{% endif %}>Market freshness</option>
+        <option value="mcap"  {% if sort == 'mcap'  %}selected{% endif %}>Market cap</option>
+        <option value="year"  {% if sort == 'year'  %}selected{% endif %}>1-year change</option>
+    </select>
+
+    <label>Risk</label>
+    <select name="risk" onchange="this.form.submit()">
+        <option value="all"  {% if risk_filter == 'all'  %}selected{% endif %}>Any</option>
+        <option value="low"  {% if risk_filter == 'low'  %}selected{% endif %}>Low only (&lt; 25)</option>
+        <option value="high" {% if risk_filter == 'high' %}selected{% endif %}>High only (≥ 50)</option>
+    </select>
+
+    <label>Confidence</label>
+    <select name="conf" onchange="this.form.submit()">
+        <option value="all"          {% if conf_filter == 'all'          %}selected{% endif %}>Any</option>
+        <option value="confirmed"    {% if conf_filter == 'confirmed'    %}selected{% endif %}>Confirmed only</option>
+        <option value="unconfirmed"  {% if conf_filter == 'unconfirmed'  %}selected{% endif %}>Unconfirmed only</option>
+        <option value="direct_data"  {% if conf_filter == 'direct_data'  %}selected{% endif %}>Direct data</option>
+    </select>
+
+    <label>Market</label>
+    <select name="market" onchange="this.form.submit()">
+        <option value="all"        {% if market_filter == 'all'        %}selected{% endif %}>Any</option>
+        <option value="fresh"      {% if market_filter == 'fresh'      %}selected{% endif %}>Fresh only</option>
+        <option value="running"    {% if market_filter == 'running'    %}selected{% endif %}>Running</option>
+        <option value="extended"   {% if market_filter == 'extended'   %}selected{% endif %}>Extended</option>
+        <option value="exhausted"  {% if market_filter == 'exhausted'  %}selected{% endif %}>Exhausted</option>
+        <option value="unchecked"  {% if market_filter == 'unchecked'  %}selected{% endif %}>Unchecked only</option>
+    </select>
+
+    <label>Sector</label>
+    <select name="sector" onchange="this.form.submit()">
+        <option value="">All sectors</option>
+        {% for s in sectors %}
+            <option value="{{ s }}" {% if sector_filter == s %}selected{% endif %}>{{ s }}</option>
+        {% endfor %}
+    </select>
+</form>
+
+{% if rows %}
+<table class="data">
+    <thead>
+        <tr>
+            <th>#</th>
+            <th>Stock</th>
+            <th>Sector</th>
+            <th class="num">Score</th>
+            <th>Confidence</th>
+            <th class="num">Risk</th>
+            <th>Market</th>
+            <th class="num">3mo Δ</th>
+            <th class="num">M.Cap</th>
+            <th class="num">Price</th>
+            <th class="num">1Y Δ</th>
+            <th class="num">PE</th>
+            <th class="num">Promo %</th>
+            <th>Top reason</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for r in rows %}
+        <tr>
+            <td>{{ loop.index }}</td>
+            <td><a class="stock-link" href="{{ url_for('stock', isin=r.isin) }}" target="_blank" rel="noopener">{{ r.stock_name }}</a></td>
+            <td>{{ r.sector or '—' }}</td>
+            <td class="num"><strong>{{ r.score | int }}</strong></td>
+            <td>
+                {% if r.confidence == 'confirmed' %}
+                    <span class="badge confirmed">✓ confirmed</span>
+                {% elif r.confidence == 'partial' %}
+                    <span class="badge partial">partial</span>
+                {% elif r.confidence == 'pattern_weak' %}
+                    <span class="badge checked">checked — weak</span>
+                {% elif r.confidence == 'direct_data' %}
+                    <span class="badge direct">direct</span>
+                {% else %}
+                    <span class="badge unconfirmed">unconfirmed</span>
+                {% endif %}
+            </td>
+            <td class="num">
+                {% if r.risk_score >= 50 %}
+                    <span class="badge risk-high">{{ r.risk_score | int }}</span>
+                {% elif r.risk_score >= 25 %}
+                    <span class="badge risk-mid">{{ r.risk_score | int }}</span>
+                {% else %}
+                    <span class="badge risk-low">{{ r.risk_score | int }}</span>
+                {% endif %}
+            </td>
+            <td>
+                {% if r.market_reaction == 'fresh' %}<span class="badge mkt-fresh">fresh</span>
+                {% elif r.market_reaction == 'running' %}<span class="badge mkt-running">running</span>
+                {% elif r.market_reaction == 'extended' %}<span class="badge mkt-extended">extended</span>
+                {% elif r.market_reaction == 'exhausted' %}<span class="badge mkt-exhausted">exhausted</span>
+                {% else %}<span class="badge mkt-unknown">?</span>
+                {% endif %}
+            </td>
+            <td class="num {% if (r.mc_3m or 0) > 0 %}up{% elif (r.mc_3m or 0) < 0 %}down{% endif %}">
+                {{ r.mc_3m | pct(0) }}
+            </td>
+            <td class="num">{{ r.market_cap | inr }}</td>
+            <td class="num">{{ r.current_price | num(1) }}</td>
+            <td class="num {% if (r.year_change_pct or 0) > 0 %}up{% elif (r.year_change_pct or 0) < 0 %}down{% endif %}">
+                {{ r.year_change_pct | pct(0) }}
+            </td>
+            <td class="num">{{ r.pe_ttm | num(1) }}</td>
+            <td class="num">{{ r.promoter_pct | num(1) }}</td>
+            <td>{% set reasons = r.reasons | loadjson %}{{ reasons[0] if reasons else '' }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<div class="empty">No matches with these filters.</div>
+{% endif %}
+
+{% endblock %}

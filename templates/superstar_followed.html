@@ -1,0 +1,191 @@
+{% extends "base.html" %}
+{% block title %}Followed Superstars{% endblock %}
+
+{% block content %}
+
+<style>
+/* Page-specific styles. Kept inline for the same reason the dashboard's
+   filter styles are: avoids touching the shared stylesheet for what is
+   genuinely a page-scoped concern. */
+.copycat-head {
+    margin-bottom: 1.5rem;
+}
+.copycat-head .meta { color: var(--muted); font-size: 0.9rem; }
+.investor-block {
+    margin: 0 0 2rem 0;
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    background: var(--paper);
+}
+.investor-block .top {
+    padding: 0.9rem 1.1rem;
+    border-bottom: 1px solid var(--rule);
+    display: flex; justify-content: space-between; align-items: baseline;
+    gap: 1rem; flex-wrap: wrap;
+}
+.investor-block .top h2 {
+    margin: 0; font-size: 1.1rem; letter-spacing: 0.01em;
+}
+.investor-block .top .stats {
+    color: var(--muted); font-size: 0.85rem;
+}
+.investor-block .matched {
+    padding: 0.3rem 1.1rem 0.6rem 1.1rem;
+    color: var(--muted); font-size: 0.78rem;
+    border-bottom: 1px solid var(--rule);
+}
+.investor-block .matched span {
+    display: inline-block; margin-right: 0.4rem;
+    padding: 0.1rem 0.4rem; background: #fbf5e3;
+    border: 1px solid var(--rule); border-radius: 2px;
+}
+.investor-block table { width: 100%; border-collapse: collapse;
+    font-size: 0.86rem; }
+.investor-block table th {
+    text-align: left; padding: 0.5rem 0.7rem;
+    color: var(--muted); font-size: 0.72rem; font-weight: normal;
+    text-transform: uppercase; letter-spacing: 0.04em;
+    border-bottom: 1px solid var(--rule);
+}
+.investor-block table th.num { text-align: right; }
+.investor-block table td {
+    padding: 0.5rem 0.7rem; border-bottom: 1px solid var(--rule);
+}
+.investor-block table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.investor-block table tr:last-child td { border-bottom: none; }
+.investor-block .empty {
+    padding: 1rem 1.1rem; color: var(--muted); font-style: italic;
+    font-size: 0.88rem;
+}
+.empty-page {
+    border: 1px dashed var(--rule); padding: 2rem;
+    text-align: center; color: var(--muted);
+}
+.empty-page code {
+    background: #fbf5e3; padding: 0.1rem 0.4rem; border-radius: 2px;
+}
+</style>
+
+<div class="page-head copycat-head">
+    <h1>Copycat ★ Followed Superstars</h1>
+    <div class="meta">
+        Stocks recently bought by investors you're following. Edit
+        <code>data/superstar_followed.txt</code> (one name per line) to add or
+        remove investors. Matching is case-insensitive and tolerates extra
+        middle names, HUF/PACs/Ltd suffixes, and similar variations.
+    </div>
+</div>
+
+{% if not file_exists %}
+<div class="empty-page">
+    <p><strong>No followed investors yet.</strong></p>
+    <p>Create a file at <code>data/superstar_followed.txt</code> with one
+    investor name per line, then refresh this page.</p>
+    <pre style="text-align:left; max-width:30em; margin:1.2rem auto; background:#fbf5e3; padding:1rem; border:1px solid var(--rule); border-radius:3px;"># data/superstar_followed.txt
+Rakesh Jhunjhunwala
+Dolly Khanna
+Vijay Kedia
+# Lines starting with # are comments
+</pre>
+</div>
+{% elif not sections %}
+<div class="empty-page">
+    <p>No matching purchases found in the last 12 months for any of your
+    followed investors. Try adding more names or check spelling against the
+    Trendlyne feed format.</p>
+</div>
+{% else %}
+
+{% for sec in sections %}
+<section class="investor-block">
+    <div class="top">
+        <h2>★ {{ sec.name }}</h2>
+        <div class="stats">
+            {% if sec.n_purchases %}
+                <strong>{{ sec.n_purchases }}</strong> purchases ·
+                <strong>{{ sec.n_unique_stocks }}</strong> unique stocks
+            {% else %}
+                no recent purchases found
+            {% endif %}
+        </div>
+    </div>
+
+    {% if sec.matched_clients %}
+    <div class="matched">
+        Matched against client_name spellings:
+        {% for cn in sec.matched_clients | sort %}
+            <span>{{ cn }}</span>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if sec.purchases %}
+    <table>
+        <thead>
+            <tr>
+                <th>Date</th>
+                <th>Stock</th>
+                <th>Sector</th>
+                <th>Filing</th>
+                <th>Action</th>
+                <th class="num">Δ %</th>
+                <th class="num">Holds %</th>
+                <th class="num">Price</th>
+                <th class="num">M.Cap</th>
+                <th>Market</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for p in sec.purchases %}
+            <tr>
+                <td>{{ p.deal_date or '—' }}</td>
+                <td>
+                    {% if p.isin %}
+                        <a href="{{ url_for('stock', isin=p.isin) }}" target="_blank" rel="noopener">
+                            {{ p.stock_name }}
+                        </a>
+                    {% else %}
+                        {{ p.stock_name }}
+                    {% endif %}
+                </td>
+                <td>{{ p.sector or '—' }}</td>
+                <td>{{ p.deal_kind or '—' }}</td>
+                <td>{{ p.action or '—' }}</td>
+                <td class="num">
+                    {%- set delta = p.traded_pct if p.traded_pct is not none else p.quantity -%}
+                    {%- if delta is not none and delta != 0 %}+{{ '%.3f' | format(delta) }}{% else %}—{% endif -%}
+                </td>
+                <td class="num">
+                    {% if p.post_holding is not none %}{{ '%.2f' | format(p.post_holding) }}%{% else %}—{% endif %}
+                </td>
+                <td class="num">{{ p.current_price | num(1) }}</td>
+                <td class="num">{{ p.market_cap | inr }}</td>
+                <td>
+                    {% if p.market_reaction == 'fresh' %}
+                        <span class="badge mkt-fresh">fresh</span>
+                    {% elif p.market_reaction == 'running' %}
+                        <span class="badge mkt-running">running</span>
+                    {% elif p.market_reaction == 'extended' %}
+                        <span class="badge mkt-extended">extended</span>
+                    {% elif p.market_reaction == 'exhausted' %}
+                        <span class="badge mkt-exhausted">exhausted</span>
+                    {% else %}
+                        <span class="badge mkt-unknown">?</span>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <div class="empty">
+        No purchases by this investor in the last 12 months. They may have
+        sold, or their trades fall outside the daily-deal feed window.
+    </div>
+    {% endif %}
+</section>
+{% endfor %}
+
+{% endif %}
+
+{% endblock %}
